@@ -35,13 +35,24 @@ a{color:var(--go)}
 <section id="app" hidden>
 <button id="rec">Yozishni boshlash</button>
 <p id="st">Yozuv o‘chiq.</p>
+<button id="me">Men turgan joy</button>
 <div id="map"></div>
+<h2>Rasmlar</h2>
+<input id="note" type="search" placeholder="Rasm uchun izoh (ixtiyoriy)">
+<label>Rasmga olish: <input id="photo" type="file" accept="image/*" capture="environment"></label>
+<div id="pics"></div>
 <h2>Yo‘llar tarixi</h2>
 <select id="trips"></select>
 <button id="del">Tanlangan yo‘lni o‘chirish</button>
 <h2>Uy egalari</h2>
 <input id="q" type="search" placeholder="Ko‘cha va uy raqami, masalan: Bog‘ 12">
 <div id="res"></div>
+<h3>Qo‘lda qo‘shish</h3>
+<input id="f0" type="search" placeholder="Ko‘cha">
+<input id="f1" type="search" placeholder="Uy raqami">
+<input id="f2" type="search" placeholder="Ism familiya">
+<input id="f3" type="search" inputmode="tel" placeholder="Telefon">
+<button id="add">Saqlash</button>
 <p>CSV fayl yuklang. Ustunlar: ko‘cha, uy, ism familiya, telefon.<br><input id="csv" type="file" accept=".csv"></p>
 <h2>Zaxira nusxa</h2>
 <button id="exp">Nusxani saqlab olish</button>
@@ -84,9 +95,23 @@ $('open').onclick=async()=>{
   map=L.map('map').setView([41.31,69.28],12);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
   line=L.polyline([],{color:'#a62f45',weight:5}).addTo(map);
+  border();
  }
- list();
+ list();pics();
 };
+async function border(){
+ try{
+  let g=JSON.parse(localStorage.getItem('chegara'));
+  if(!g){
+   const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&countrycodes=uz&q='+encodeURIComponent('Yunusobod tumani, Toshkent'));
+   g=(await r.json()).map(x=>x.geojson).find(x=>x&&x.type.endsWith('Polygon'));
+   if(!g)throw 0;
+   localStorage.setItem('chegara',JSON.stringify(g));
+  }
+  const l=L.geoJSON(g,{style:{color:'#0d6b4f',weight:3,fillOpacity:.06}}).addTo(map);
+  if(!line.getLatLngs().length)map.fitBounds(l.getBounds());
+ }catch(e){$('st').textContent='Tuman chegarasi yuklanmadi. Sahifani keyinroq qayta oching.'}
+}
 function list(){
  $('trips').replaceChildren(...db.t.map((t,i)=>new Option(t.n+' ('+t.p.length+' nuqta)',i)).reverse());
  show();
@@ -126,7 +151,8 @@ $('q').oninput=()=>{
  const found=w.length?db.c.filter(c=>{const a=norm(c[0]+' '+c[1]).split(/\s+/);return w.every(x=>/^\d/.test(x)?a.includes(x):a.some(y=>y.startsWith(x)))}):[];
  $('res').replaceChildren(...found.slice(0,30).map(c=>{
   const d=document.createElement('div'),a=document.createElement('a');d.className='r';
-  d.append(c[0]+', '+c[1]+': '+c[2]+' ');a.href='tel:'+c[3].replace(/[^+\d]/g,'');a.textContent=c[3];d.append(a);return d;
+  d.append(c[0]+', '+c[1]+': '+c[2]+' ');a.href='tel:'+c[3].replace(/[^+\d]/g,'');a.textContent=c[3];d.append(a,' ');const x=document.createElement('button');x.textContent='O‘chirish';
+  x.onclick=()=>{if(confirm('Bu yozuv o‘chirilsinmi?')){db.c.splice(db.c.indexOf(c),1);save();$('q').oninput()}};d.append(x);return d;
  }));
  if(w.length&&!found.length)$('res').textContent='Bu manzil topilmadi.';
 };
@@ -136,16 +162,71 @@ $('csv').onchange=async e=>{
  const sep=text.split('\n')[0].includes(';')?';':',';
  const rows=text.split(/\r?\n/).map(r=>r.split(sep).map(x=>x.trim().replace(/^"|"$/g,''))).filter(r=>r.length>=4&&/\d/.test(r[1]));
  if(!rows.length)return alert('Mos qator topilmadi. Ustunlarni tekshiring.');
- db.c=rows;save();alert(rows.length+' ta manzil yuklandi.');
+ const had=new Set(db.c.map(c=>JSON.stringify(c.slice(0,4)))),fresh=rows.map(r=>r.slice(0,4)).filter(r=>!had.has(JSON.stringify(r)));
+ db.c.push(...fresh);save();alert(fresh.length+' ta manzil yuklandi.');
 };
-$('exp').onclick=()=>queue.then(()=>{
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([localStorage.getItem(KEY)],{type:'application/json'}));
+$('add').onclick=()=>{
+ const v=[0,1,2,3].map(i=>$('f'+i).value.trim());
+ if(!v[0]||!v[1]||!v[2])return alert('Ko‘cha, uy raqami va ismni kiriting.');
+ db.c.push(v);save();[1,2,3].forEach(i=>$('f'+i).value='');alert('Saqlandi.');
+};
+let me;
+const where=()=>new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(g=>ok([g.coords.latitude,g.coords.longitude]),no,{enableHighAccuracy:true,timeout:10000}));
+$('me').onclick=async()=>{
+ try{
+  const p=await where();if(!map)return alert('Xarita yuklanmadi.');
+  if(me)me.remove();
+  me=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#1565d8',fillOpacity:1}).addTo(map).bindPopup('Siz shu yerdasiz').openPopup();
+  map.setView(p,17);
+ }catch(e){alert('Joylashuv olinmadi. Ruxsat berilganini tekshiring.')}
+};
+const idb=new Promise((ok,no)=>{const r=indexedDB.open(KEY,1);r.onupgradeneeded=()=>r.result.createObjectStore('p',{autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=no});
+async function tx(mode,fn){
+ const t=(await idb).transaction('p',mode),r=fn(t.objectStore('p'));
+ return new Promise((ok,no)=>{t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=no});
+}
+let marks=[];
+async function pics(){
+ const ids=await tx('readonly',o=>o.getAllKeys()),all=await tx('readonly',o=>o.getAll()),els=[];
+ marks.forEach(m=>m.remove());marks=[];
+ for(let n=all.length-1;n>=0;n--){
+  let v;try{v=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:all[n].i},key,all[n].d)))}catch(e){continue}
+  const d=document.createElement('div'),m=new Image(),x=document.createElement('button');
+  d.className='r';m.src=v.img;m.style.maxWidth='100%';x.textContent='Rasmni o‘chirish';
+  x.onclick=async()=>{if(confirm('Rasm o‘chirilsinmi?')){await tx('readwrite',o=>o.delete(ids[n]));pics()}};
+  d.append(m,Object.assign(document.createElement('p'),{textContent:v.date+' '+v.note}),x);els.push(d);
+  if(map&&v.ll){const c=new Image();c.src=v.img;c.width=180;marks.push(L.circleMarker(v.ll,{radius:6,color:'#c77700'}).addTo(map).bindPopup(c))}
+ }
+ $('pics').replaceChildren(...els);
+}
+$('photo').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  const m=new Image();m.src=URL.createObjectURL(f);await m.decode();
+  const k=Math.min(1,1280/Math.max(m.width,m.height)),c=document.createElement('canvas');
+  c.width=m.width*k;c.height=m.height*k;c.getContext('2d').drawImage(m,0,0,c.width,c.height);
+  const ll=await where().catch(()=>null);
+  const v={img:c.toDataURL('image/jpeg',.7),note:$('note').value.trim(),date:new Date().toLocaleString('ru-RU'),ll};
+  const i=crypto.getRandomValues(new Uint8Array(12)),d=await crypto.subtle.encrypt({name:'AES-GCM',iv:i},key,new TextEncoder().encode(JSON.stringify(v)));
+  await tx('readwrite',o=>o.add({i,d}));$('note').value='';e.target.value='';pics();
+ }catch(x){alert('Rasm saqlanmadi.')}
+};
+$('exp').onclick=async()=>{
+ await queue;
+ const o=JSON.parse(localStorage.getItem(KEY));
+ o.p=(await tx('readonly',x=>x.getAll())).map(r=>({i:b64(r.i),d:b64(r.d)}));
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));
  a.download='yol-daftari-nusxa.json';a.click();
-});
+};
 $('imp').onchange=async e=>{
  const f=e.target.files[0];if(!f||!confirm('Hozirgi ma’lumot nusxadagisiga almashtirilsinmi?'))return;
- try{const s=await f.text(),o=JSON.parse(s);if(!o.s||!o.i||!o.d)throw 0;if(watch!==null)stop();await queue;localStorage.setItem(KEY,s);location.reload()}
- catch(x){alert('Bu zaxira nusxa fayli emas.')}
+ try{
+  const o=JSON.parse(await f.text());if(!o.s||!o.i||!o.d)throw 0;
+  const p=(o.p||[]).map(r=>({i:bin(r.i),d:bin(r.d).buffer}));
+  if(watch!==null)stop();await queue;
+  await tx('readwrite',x=>{x.clear();p.forEach(r=>x.add(r))});
+  localStorage.setItem(KEY,JSON.stringify({s:o.s,i:o.i,d:o.d}));location.reload();
+ }catch(x){alert('Nusxa tiklanmadi.')}
 };
 </script>
 </body>
