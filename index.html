@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Yo‘l daftari</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:#eef2ee;--card:#fff;--ink:#17251f;--line:#b9c7be;--go:#0d6b4f;--stop:#a62f45}
+@media(prefers-color-scheme:dark){:root{--bg:#111c17;--card:#1b2a23;--ink:#e6efe9;--line:#3a5146;--go:#2f9c76;--stop:#d4556c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:14px}
+h1{font:700 26px Georgia,serif;border-bottom:3px double var(--line);padding-bottom:6px}
+h2{font:700 19px Georgia,serif;margin-top:26px}
+input,button,select{font:inherit;padding:11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);max-width:100%}
+input[type=search],input[type=password],select{width:100%;margin-bottom:8px}
+button{cursor:pointer}
+#rec{width:100%;background:var(--go);color:#fff;font-weight:700;margin-bottom:8px}
+#rec.on{background:var(--stop)}
+#map{height:340px;border-radius:6px;z-index:0}
+.r{background:var(--card);border-bottom:1px solid var(--line);padding:10px}
+a{color:var(--go)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Yo‘l daftari</h1>
+<section id="lock">
+<p id="hint"></p>
+<input id="pw" type="password" placeholder="Parol">
+<button id="open">Ochish</button>
+</section>
+<section id="app" hidden>
+<button id="rec">Yozishni boshlash</button>
+<p id="st">Yozuv o‘chiq.</p>
+<div id="map"></div>
+<h2>Yo‘llar tarixi</h2>
+<select id="trips"></select>
+<button id="del">Tanlangan yo‘lni o‘chirish</button>
+<h2>Uy egalari</h2>
+<input id="q" type="search" placeholder="Ko‘cha va uy raqami, masalan: Bog‘ 12">
+<div id="res"></div>
+<p>CSV fayl yuklang. Ustunlar: ko‘cha, uy, ism familiya, telefon.<br><input id="csv" type="file" accept=".csv"></p>
+<h2>Zaxira nusxa</h2>
+<button id="exp">Nusxani saqlab olish</button>
+<p>Nusxadan tiklash: <input id="imp" type="file" accept=".json"></p>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),KEY='yoldaftari';
+let db={c:[],t:[]},key,salt,map,line,watch=null,cur,wake,queue=Promise.resolve();
+const b64=a=>{let s='';new Uint8Array(a).forEach(x=>s+=String.fromCharCode(x));return btoa(s)};
+const bin=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function derive(p,s){
+ const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt:s,iterations:200000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+function save(){
+ queue=queue.then(async()=>{
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const d=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(db)));
+  localStorage.setItem(KEY,JSON.stringify({s:b64(salt),i:b64(iv),d:b64(d)}));
+ }).catch(()=>alert('Saqlab bo‘lmadi. Zaxira nusxa oling.'));
+}
+const stored=localStorage.getItem(KEY);
+$('hint').textContent=stored?'Parolingizni kiriting.':'Yangi parol o‘ylab toping (kamida 6 belgi). Unutsangiz, ma’lumotni tiklab bo‘lmaydi.';
+$('open').onclick=async()=>{
+ const p=$('pw').value;
+ try{
+  if(stored){
+   const o=JSON.parse(stored);salt=bin(o.s);key=await derive(p,salt);
+   const d=await crypto.subtle.decrypt({name:'AES-GCM',iv:bin(o.i)},key,bin(o.d));
+   db=JSON.parse(new TextDecoder().decode(d));
+  }else{
+   if(p.length<6)return alert('Kamida 6 belgi kiriting.');
+   salt=crypto.getRandomValues(new Uint8Array(16));key=await derive(p,salt);save();
+  }
+ }catch(e){return alert('Parol noto‘g‘ri.')}
+ $('lock').hidden=true;$('app').hidden=false;
+ if(window.L){
+  map=L.map('map').setView([41.31,69.28],12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+  line=L.polyline([],{color:'#a62f45',weight:5}).addTo(map);
+ }
+ list();
+};
+function list(){
+ $('trips').replaceChildren(...db.t.map((t,i)=>new Option(t.n+' ('+t.p.length+' nuqta)',i)).reverse());
+ show();
+}
+function show(){
+ const t=db.t[$('trips').value];
+ if(!map)return;
+ line.setLatLngs(t?t.p:[]);
+ if(t&&t.p.length)map.fitBounds(line.getBounds(),{maxZoom:17});
+}
+$('trips').onchange=show;
+$('del').onclick=()=>{const i=$('trips').value;if(watch===null&&i!==''&&confirm('Bu yo‘l o‘chirilsinmi?')){db.t.splice(i,1);save();list()}};
+async function keepAwake(){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}
+function stop(){
+ navigator.geolocation.clearWatch(watch);watch=null;wake&&wake.release();
+ $('rec').textContent='Yozishni boshlash';$('rec').classList.remove('on');$('st').textContent='Yozuv o‘chiq.';
+ $('trips').disabled=false;list();
+}
+$('rec').onclick=()=>{
+ if(watch!==null)return stop();
+ cur={n:new Date().toLocaleString('ru-RU'),p:[]};db.t.push(cur);list();$('trips').disabled=true;
+ $('rec').textContent='Yozishni to‘xtatish';$('rec').classList.add('on');$('st').textContent='GPS kutilmoqda…';
+ keepAwake();
+ watch=navigator.geolocation.watchPosition(g=>{
+  const c=g.coords;
+  if(c.accuracy>50){$('st').textContent='GPS aniqligi past, kutilmoqda…';return}
+  const p=[c.latitude,c.longitude],l=cur.p[cur.p.length-1];
+  if(l&&Math.hypot(p[0]-l[0],(p[1]-l[1])*.75)<.00007)return;
+  cur.p.push(p);save();$('st').textContent='Yozilmoqda: '+cur.p.length+' nuqta. Ekranni o‘chirmang.';
+  if(map){line.setLatLngs(cur.p);map.setView(p,17)}
+ },e=>{if(e.code===1){stop();alert('Brauzerda joylashuvga ruxsat bering.')}else $('st').textContent='GPS signali yo‘q, kutilmoqda…'},{enableHighAccuracy:true});
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watch!==null)keepAwake()});
+const norm=s=>s.toLowerCase().replace(/[‘’ʻʼ'`]/g,'');
+$('q').oninput=()=>{
+ const w=norm($('q').value).split(/\s+/).filter(Boolean);
+ const found=w.length?db.c.filter(c=>{const a=norm(c[0]+' '+c[1]).split(/\s+/);return w.every(x=>/^\d/.test(x)?a.includes(x):a.some(y=>y.startsWith(x)))}):[];
+ $('res').replaceChildren(...found.slice(0,30).map(c=>{
+  const d=document.createElement('div'),a=document.createElement('a');d.className='r';
+  d.append(c[0]+', '+c[1]+': '+c[2]+' ');a.href='tel:'+c[3].replace(/[^+\d]/g,'');a.textContent=c[3];d.append(a);return d;
+ }));
+ if(w.length&&!found.length)$('res').textContent='Bu manzil topilmadi.';
+};
+$('csv').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ const text=(await f.text()).replace(/^\uFEFF/,'');
+ const sep=text.split('\n')[0].includes(';')?';':',';
+ const rows=text.split(/\r?\n/).map(r=>r.split(sep).map(x=>x.trim().replace(/^"|"$/g,''))).filter(r=>r.length>=4&&/\d/.test(r[1]));
+ if(!rows.length)return alert('Mos qator topilmadi. Ustunlarni tekshiring.');
+ db.c=rows;save();alert(rows.length+' ta manzil yuklandi.');
+};
+$('exp').onclick=()=>queue.then(()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([localStorage.getItem(KEY)],{type:'application/json'}));
+ a.download='yol-daftari-nusxa.json';a.click();
+});
+$('imp').onchange=async e=>{
+ const f=e.target.files[0];if(!f||!confirm('Hozirgi ma’lumot nusxadagisiga almashtirilsinmi?'))return;
+ try{const s=await f.text(),o=JSON.parse(s);if(!o.s||!o.i||!o.d)throw 0;if(watch!==null)stop();await queue;localStorage.setItem(KEY,s);location.reload()}
+ catch(x){alert('Bu zaxira nusxa fayli emas.')}
+};
+</script>
+</body>
+</html>
