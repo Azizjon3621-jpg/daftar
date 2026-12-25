@@ -303,7 +303,7 @@ $('find').onclick=async()=>{
    const set=x.geojson.type.includes('Line')?all.filter(y=>y.geojson.type.includes('Line')&&y.name===x.name):[x];
    draw(L.geoJSON(set.map(y=>({type:'Feature',geometry:y.geojson})),{style:{color:'#f87171',weight:4,fillOpacity:.12}}));
   };
-  box.replaceChildren(...all.map(x=>{const b=btn((solid(x)?'':'Taxminiy: ')+x.display_name,()=>show(x));b.className='r';b.style.width='100%';return b}),go);
+  box.replaceChildren(...all.map(x=>{const b=btn((solid(x)?'':'Taxminiy: ')+x.display_name,()=>{box.replaceChildren(Object.assign(document.createElement('p'),{textContent:'Tanlandi: '+x.display_name}),go);show(x)});b.className='r';b.style.width='100%';return b}),go);
   show(all[0]);
  }catch(e){box.textContent='Xaritadan qidirib bo‘lmadi. Internetni tekshiring.'}
 };
