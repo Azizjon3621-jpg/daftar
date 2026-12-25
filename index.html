@@ -22,6 +22,8 @@ button{cursor:pointer}
 .r{background:var(--card);border-bottom:1px solid var(--line);padding:10px}
 a{color:var(--go)}
 [hidden]{display:none}
+.blink{animation:blink 2s ease-in-out infinite}
+@keyframes blink{50%{opacity:.2}}
 </style>
 </head>
 <body>
@@ -33,6 +35,9 @@ a{color:var(--go)}
 <button id="open">Ochish</button>
 </section>
 <section id="app" hidden>
+<h2>Qidiruv</h2>
+<input id="q" type="search" placeholder="Ism, familiya, manzil yoki telefon">
+<div id="res"></div>
 <button id="rec">Yozishni boshlash</button>
 <p id="st">Yozuv o‘chiq.</p>
 <button id="me">Men turgan joy</button>
@@ -45,8 +50,7 @@ a{color:var(--go)}
 <select id="trips"></select>
 <button id="del">Tanlangan yo‘lni o‘chirish</button>
 <h2>Uy egalari</h2>
-<input id="q" type="search" placeholder="Ko‘cha va uy raqami, masalan: Bog‘ 12">
-<div id="res"></div>
+
 <h3>Qo‘lda qo‘shish</h3>
 <input id="f0" type="search" placeholder="Ko‘cha">
 <input id="f1" type="search" placeholder="Uy raqami">
@@ -146,15 +150,34 @@ $('rec').onclick=()=>{
 };
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watch!==null)keepAwake()});
 const norm=s=>s.toLowerCase().replace(/[‘’ʻʼ'`]/g,'');
+let hits=[];
+const toMap=()=>$('map').scrollIntoView({behavior:'smooth',block:'center'});
+function pin(c){return L.circleMarker([c[4],c[5]],{radius:9,color:'#fff',weight:3,fillColor:'#16a34a',fillOpacity:1,className:'blink'}).addTo(map).bindPopup(Object.assign(document.createElement('div'),{textContent:c[2]+', '+c[0]+' '+c[1]+', '+c[3]}))}
+function setPlace(c,p){c[4]=p[0];c[5]=p[1];save();$('q').oninput();if(map){map.setView(p,17);hits.find(h=>h.c===c)?.m.openPopup();toMap()}}
+function btn(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=f;return b}
 $('q').oninput=()=>{
- const w=norm($('q').value).split(/\s+/).filter(Boolean);
- const found=w.length?db.c.filter(c=>{const a=norm(c[0]+' '+c[1]).split(/\s+/);return w.every(x=>/^\d/.test(x)?a.includes(x):a.some(y=>y.startsWith(x)))}):[];
- $('res').replaceChildren(...found.slice(0,30).map(c=>{
-  const d=document.createElement('div'),a=document.createElement('a');d.className='r';
-  d.append(c[0]+', '+c[1]+': '+c[2]+' ');a.href='tel:'+c[3].replace(/[^+\d]/g,'');a.textContent=c[3];d.append(a,' ');const x=document.createElement('button');x.textContent='O‘chirish';
-  x.onclick=()=>{if(confirm('Bu yozuv o‘chirilsinmi?')){db.c.splice(db.c.indexOf(c),1);save();$('q').oninput()}};d.append(x);return d;
+ const q=$('q').value.trim(),w=norm(q).split(/\s+/).filter(Boolean),num=q.replace(/\D/g,''),isPhone=/^[+\d\s()-]+$/.test(q)&&num.length>=5;
+ const found=w.length?db.c.filter(c=>{
+  const tel=c[3].replace(/\D/g,'');
+  if(isPhone)return tel.includes(num);
+  const a=norm(c[0]+' '+c[1]+' '+c[2]).split(/[\s,]+/);
+  return w.every(x=>/^\d/.test(x)?a.includes(x):a.some(y=>y.startsWith(x)));
+ }).slice(0,30):[];
+ hits.forEach(h=>h.m.remove());hits=[];
+ $('res').replaceChildren(...found.map(c=>{
+  const d=document.createElement('div'),a=document.createElement('a'),has=c[4]!==undefined;d.className='r';
+  const line_=t=>d.append(Object.assign(document.createElement('div'),{textContent:t}));
+  line_('Ism familiya: '+c[2]);line_('Manzil: '+c[0]+', '+c[1]);
+  a.href='tel:'+c[3].replace(/[^+\d]/g,'');a.textContent=c[3];d.append('Telefon: ',a);
+  line_('Lokatsiya: '+(has?c[4].toFixed(5)+', '+c[5].toFixed(5):'belgilanmagan'));
+  if(has&&map){const m=pin(c);hits.push({c,m});d.append(btn('Xaritada ko‘rsatish',()=>{map.setView([c[4],c[5]],17);m.openPopup();toMap()}))}
+  d.append(btn('Shu yerda turibman',async()=>{if(has&&!confirm('Eski lokatsiya almashtirilsinmi?'))return;try{setPlace(c,await where())}catch(e){alert('Joylashuv olinmadi.')}}));
+  d.append(btn('Xaritadan belgilash',()=>{if(!map)return alert('Xarita yuklanmadi.');alert('Endi xaritada uy turgan joyni bir marta bosing.');toMap();map.off('click').once('click',e=>setPlace(c,[e.latlng.lat,e.latlng.lng]))}));
+  d.append(btn('O‘chirish',()=>{if(confirm('Bu yozuv o‘chirilsinmi?')){db.c.splice(db.c.indexOf(c),1);save();$('q').oninput()}}));
+  return d;
  }));
- if(w.length&&!found.length)$('res').textContent='Bu manzil topilmadi.';
+ if(found.length&&map){const p=found.filter(c=>c[4]!==undefined).map(c=>[c[4],c[5]]);if(p.length)map.fitBounds(p,{maxZoom:17})}
+ if(w.length&&!found.length)$('res').textContent='Hech narsa topilmadi.';
 };
 $('csv').onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
@@ -176,7 +199,7 @@ $('me').onclick=async()=>{
  try{
   const p=await where();if(!map)return alert('Xarita yuklanmadi.');
   if(me)me.remove();
-  me=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#1565d8',fillOpacity:1}).addTo(map).bindPopup('Siz shu yerdasiz').openPopup();
+  me=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#1565d8',fillOpacity:1,className:'blink'}).addTo(map).bindPopup('Siz shu yerdasiz').openPopup();
   map.setView(p,17);
  }catch(e){alert('Joylashuv olinmadi. Ruxsat berilganini tekshiring.')}
 };
