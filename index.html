@@ -48,6 +48,8 @@ a{color:var(--go)}
 <p id="st">Yozuv o‘chiq.</p>
 <button id="me">Men turgan joy</button>
 <div id="ok" class="r" hidden><p id="okt"></p><button id="yes">Tasdiqlash</button> <button id="again">Qayta belgilash</button> <button id="no">Bekor qilish</button></div>
+<p id="rt"></p>
+<button id="clr" hidden>Marshrutni yopish</button>
 <div id="map"></div>
 <ul id="leg">
 <li><i class="" style="background:#0d6b4f;height:4px"></i>Yunusobod tumani chegarasi</li>
@@ -57,6 +59,7 @@ a{color:var(--go)}
 <li><i class="dot" style="background:#facc15;border:2px solid #000"></i>Tasdiqlanmagan joy</li>
 <li><i class="dot" style="border:2px solid #c77700"></i>Rasm olingan joy</li>
 <li><i class="" style="background:#f87171;height:4px"></i>Qidirilgan ko‘cha, mahalla yoki tuman</li>
+<li><i style="background:#2563eb;height:4px"></i>Tavsiya etilgan marshrut</li>
 <li><i class="" style="border-top:3px dashed #f87171;height:0"></i>Taxminiy joy</li>
 </ul>
 <h2>Rasmlar</h2>
@@ -118,7 +121,8 @@ $('open').onclick=async()=>{
   map=L.map('map').setView([41.31,69.28],12);
   const esri=n=>L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/'+n+'/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri',maxZoom:19,maxNativeZoom:18});
   const scheme=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap',maxZoom:19}).addTo(map);
-  L.control.layers({'Sxema':scheme,'Sun’iy yo‘ldosh':esri('World_Imagery'),'Gibrid':L.layerGroup([esri('World_Imagery'),esri('Reference/World_Transportation'),esri('Reference/World_Boundaries_and_Places')])},null,{collapsed:false}).addTo(map);
+  const types=L.control.layers({'Sxema':scheme,'Sun’iy yo‘ldosh':esri('World_Imagery'),'Gibrid':L.layerGroup([esri('World_Imagery'),esri('Reference/World_Transportation'),esri('Reference/World_Boundaries_and_Places')])},null,{collapsed:true}).addTo(map);
+  map.on('baselayerchange',()=>setTimeout(()=>types.collapse(),150));
   line=L.polyline([],{color:'#a62f45',weight:5}).addTo(map);
   border();
  }
@@ -222,6 +226,22 @@ function propose(p){
 $('yes').onclick=()=>{const c=target,p=spot;if(!c||!p)return;endPick();setPlace(c,p)};
 $('again').onclick=()=>{clearSpot();$('okt').textContent=target[2]+': xaritada to‘g‘ri joyni qayta bosing.'};
 $('no').onclick=endPick;
+let way;
+function closeWay(){if(way)way.remove();way=null;$('rt').textContent='';$('clr').hidden=true}
+async function route(to){
+ if(!map)return alert('Xarita yuklanmadi.');
+ closeWay();$('rt').textContent='Marshrut hisoblanmoqda…';
+ let from;try{from=await where()}catch(e){$('rt').textContent='Joylashuvingiz olinmadi.';return}
+ let pts=[from,to],text;
+ try{
+  const r=await(await fetch('https://router.project-osrm.org/route/v1/driving/'+from[1]+','+from[0]+';'+to[1]+','+to[0]+'?overview=full&geometries=geojson')).json();
+  const x=r.routes[0];pts=x.geometry.coordinates.map(c=>[c[1],c[0]]);
+  text='Mashinada taxminan '+(x.distance/1000).toFixed(1)+' km, '+Math.max(1,Math.round(x.duration/60))+' daqiqa (tirbandliksiz).';
+ }catch(e){text='Yo‘l bo‘yicha marshrut olinmadi. Chiziq faqat yo‘nalishni ko‘rsatadi: to‘g‘ri masofa '+km({p:[from,to]}).toFixed(1)+' km.'}
+ way=L.polyline(pts,{color:'#2563eb',weight:5,dashArray:pts.length>2?null:'8 8'}).addTo(map);
+ map.fitBounds(way.getBounds(),{maxZoom:17});$('rt').textContent=text;$('clr').hidden=false;toMap();
+}
+$('clr').onclick=closeWay;
 function btn(t,f){const b=document.createElement('button');b.textContent=t;b.onclick=f;return b}
 $('q').oninput=()=>{
  const q=$('q').value.trim(),w=norm(q).split(/\s+/).filter(Boolean),num=q.replace(/\D/g,''),isPhone=/^[+\d\s()-]+$/.test(q)&&num.length>=5;
@@ -240,6 +260,7 @@ $('q').oninput=()=>{
   line_('Lokatsiya: '+(has?c[4].toFixed(5)+', '+c[5].toFixed(5):'belgilanmagan'));
   if(has&&map){const m=pin(c);hits.push({c,m});d.append(btn('Xaritada ko‘rsatish',()=>{map.setView([c[4],c[5]],17);m.openPopup();toMap()}))}
   if(has)d.append(yandex([c[4],c[5]],'Yandex Xaritada ochish'),yandex([c[4],c[5]],'Yandexda yo‘l ko‘rsatish',true));
+  if(has)d.append(btn('Marshrut',()=>route([c[4],c[5]])));
   d.append(btn('Shu yerda turibman',async()=>{try{const p=await where();if(!map){if(confirm('Shu joylashuv saqlansinmi?'))setPlace(c,p);return}pick(c);propose(p)}catch(e){alert('Joylashuv olinmadi.')}}));
   d.append(btn('Xaritadan belgilash',()=>{if(!map)return alert('Xarita yuklanmadi.');pick(c)}));
   d.append(btn('O‘chirish',()=>{if(confirm('Bu yozuv o‘chirilsinmi?')){db.c.splice(db.c.indexOf(c),1);save();$('q').oninput()}}));
@@ -275,12 +296,14 @@ $('find').onclick=async()=>{
    if(near.length){rough([near.reduce((t,c)=>t+c[4],0)/near.length,near.reduce((t,c)=>t+c[5],0)/near.length]);box.textContent='Taxminiy joy: shu ko‘chada siz belgilagan uylar atrofi.';return}
    box.replaceChildren('OpenStreetMapda taxminiy joy ham topilmadi.',Object.assign(document.createElement('a'),{href:'https://yandex.uz/maps/?text='+encodeURIComponent(q),target:'_blank',rel:'noopener',textContent:' Yandex Xaritadan qidirish'}));return;
   }
+  const go=btn('Tanlangan joyga marshrut',()=>route(dest));let dest;
   const show=x=>{
+   dest=[+x.lat,+x.lon];
    if(!solid(x))return rough([+x.lat,+x.lon]);
    const set=x.geojson.type.includes('Line')?all.filter(y=>y.geojson.type.includes('Line')&&y.name===x.name):[x];
    draw(L.geoJSON(set.map(y=>({type:'Feature',geometry:y.geojson})),{style:{color:'#f87171',weight:4,fillOpacity:.12}}));
   };
-  box.replaceChildren(...all.map(x=>{const b=btn((solid(x)?'':'Taxminiy: ')+x.display_name,()=>show(x));b.className='r';b.style.width='100%';return b}));
+  box.replaceChildren(...all.map(x=>{const b=btn((solid(x)?'':'Taxminiy: ')+x.display_name,()=>show(x));b.className='r';b.style.width='100%';return b}),go);
   show(all[0]);
  }catch(e){box.textContent='Xaritadan qidirib bo‘lmadi. Internetni tekshiring.'}
 };
